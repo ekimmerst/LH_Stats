@@ -1,13 +1,35 @@
 import sys
+import subprocess
+import tempfile
 from pathlib import Path
 
 addon = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(addon.parent / 'LH_Tweaks' / '.test-runtime'))
-from lupa.lua51 import LuaRuntime
+try:
+    from lupa.lua51 import LuaRuntime
+    fallback = False
+except ImportError:
+    fallback = True
+
+    class LuaRuntime:
+        def __init__(self):
+            self.chunks = []
+
+        def execute(self, source, *args):
+            if args:
+                source = '(function(...)\n' + source + '\nend)(' + ', '.join(repr(arg) for arg in args) + ')'
+            self.chunks.append(source)
+
+        def run(self):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'stats_test.lua'
+                path.write_text('\n'.join(self.chunks), encoding='utf-8')
+                subprocess.run(['luatex', '--luaonly', str(path)], check=True)
 
 lua = LuaRuntime()
 lua.execute('''
 SlashCmdList = {}; frames = {}
+LH_StatsMoneyDB = {version = 2, characters = {['realm\\031penny'] = {name = 'Penny', realm = 'Realm', money = 0}}}
 local m = {}
 function m:SetScript(k, v) self.scripts[k] = v end
 function m:SetSize(w, h) self.width, self.height = w, h end
@@ -104,8 +126,9 @@ assert(LH_StatsFrame.point[2] == LH_ExpBarFrame and LH_StatsFrame.point[5] == -2
 SlashCmdList.LH_STATS('lock'); assert(not LH_StatsFrame.mouse and not LH_StatsResizeHandle.visible)
 -- Account-wide money: current character remains in alphabetical order and is counted only once.
 events.scripts.OnEvent(events, 'PLAYER_ENTERING_WORLD')
-assert(LH_StatsMoneyDB['Realm\\031Zara'].money == 12345)
-assert(LH_StatsMoneyDB['Realm\\031Zara'].class == 'WARRIOR')
+assert(LH_StatsMoneyDB.version == 3 and LH_StatsMoneyDB.characters['realm\\031penny'] == nil)
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].money == 12345)
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].class == 'WARRIOR')
 playerName, playerClass, playerMoney = 'Ada', 'MAGE', 25007
 events.scripts.OnEvent(events, 'PLAYER_ENTERING_WORLD')
 playerName, playerClass, playerMoney = 'Zara', 'WARRIOR', 10005
@@ -119,9 +142,7 @@ assert(GameTooltip.lines[3][1] == '> Zara')
 assert(GameTooltip.lines[3][3] == 0.8 and GameTooltip.lines[3][4] == 0.6)
 assert(GameTooltip.lines[5][1] == 'Total' and GameTooltip.lines[5][2]:find('3g', 1, true))
 assert(GameTooltip.lines[5][2]:find('|cffffd700', 1, true))
--- A stale record under a legacy key must not duplicate the current character.
-LH_StatsMoneyDB.legacy = {name = 'Zara', realm = 'Realm', class = 'WARRIOR', money = 999999}
-LH_StatsMoneyDB['Realm\\031Bert'] = {name = 'Bert', realm = 'Realm', class = 'MAGE', money = 1000000}
+LH_StatsMoneyDB.characters['realm\\031bert'] = {name = 'Bert', realm = 'Realm', class = 'MAGE', money = 1000000}
 function UnitName() return nil end
 function GetRealmName() return nil end
 moneyCell.scripts.OnEnter(moneyCell)
@@ -137,5 +158,43 @@ assert(ada:find('c') == zara:find('c'))
 assert(bert:match('^%s*100g$') and not bert:find('s') and not bert:find('c'))
 assert(zara:find('1g', 1, true) and zara:find('5c', 1, true) and not zara:find('s'))
 assert(not zara:find('01g', 1, true) and not zara:find('05c', 1, true))
+-- A money change is recorded even if PLAYER_MONEY was missed.
+playerMoney = 120007
+tick()
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].money == 120007)
+assert(GameTooltip.lines[4][2]:find('12g', 1, true))
+-- Never replace a known amount with a missing API value.
+playerMoney = nil
+events.scripts.OnEvent(events, 'PLAYER_MONEY')
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].money == 120007)
+-- Logout persists the last amount observed while the player was active.
+playerMoney = 130008
+events.scripts.OnEvent(events, 'PLAYER_MONEY')
+playerMoney = 0 -- The client can clear GetMoney before PLAYER_LOGOUT.
+events.scripts.OnEvent(events, 'PLAYER_LOGOUT')
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].money == 130008)
+-- After switching, the other character keeps the logout amount and the new one is live.
+function UnitName() return playerName end
+function GetRealmName() return playerRealm end
+playerName, playerClass, playerMoney = 'Ada', 'MAGE', 40009
+events.scripts.OnEvent(events, 'PLAYER_ENTERING_WORLD')
+moneyCell.scripts.OnEnter(moneyCell)
+assert(GameTooltip.lines[2][1] == '> Ada' and GameTooltip.lines[2][2]:find('4g', 1, true))
+assert(GameTooltip.lines[4][1] == 'Zara' and GameTooltip.lines[4][2]:find('13g', 1, true))
+assert(LH_StatsMoneyDB.characters['realm\\031zara'].money == 130008)
+-- Seeing a correct live tooltip value also records that exact value.
+playerMoney = 45000
+moneyCell.scripts.OnEnter(moneyCell)
+assert(LH_StatsMoneyDB.characters['realm\\031ada'].money == 45000)
+playerMoney = 0
+events.scripts.OnEvent(events, 'PLAYER_LOGOUT')
+assert(LH_StatsMoneyDB.characters['realm\\031ada'].money == 45000)
+-- A genuine zero observed during play must still be stored.
+playerMoney = 0
+events.scripts.OnEvent(events, 'PLAYER_MONEY')
+events.scripts.OnEvent(events, 'PLAYER_LOGOUT')
+assert(LH_StatsMoneyDB.characters['realm\\031ada'].money == 0)
 ''')
+if fallback:
+    lua.run()
 print('PASS: LH_Stats layout and account-wide money tooltip')

@@ -10,15 +10,18 @@ local hasAmmoSlot = (not WOW_PROJECT_MAINLINE or WOW_PROJECT_ID ~= WOW_PROJECT_M
     and GetInventorySlotInfo and GetInventorySlotInfo("AmmoSlot") ~= nil
 local showAmmo
 local currentName, currentRealm
+local MONEY_DB_VERSION = 3
+local lastMoney
 
 local function CharacterKey(name, realm)
-    return realm .. "\031" .. name
+    return realm:lower() .. "\031" .. name:lower()
 end
 
 local function CurrentCharacter()
-    local name = UnitName("player")
-    local realm = GetRealmName()
-    if (not name or name == "") and UnitFullName then name, realm = UnitFullName("player") end
+    local name, realm
+    if UnitFullName then name, realm = UnitFullName("player") end
+    if not name or name == "" then name = UnitName("player") end
+    if not realm or realm == "" then realm = GetRealmName() end
     if not name or name == "" then name = currentName end
     if not realm or realm == "" then realm = currentRealm end
     if name and name ~= "" then currentName = name end
@@ -27,11 +30,16 @@ local function CurrentCharacter()
     return name, realm, CharacterKey(name, realm)
 end
 
-local function SaveMoney()
+local function SaveMoney(useCached)
     local name, realm, key = CurrentCharacter()
     if not key then return end
+    -- GetMoney can already report zero while the player is being torn down.
+    local money
+    if useCached then money = lastMoney else money = GetMoney() end
+    if type(money) ~= "number" or money < 0 then return end
     local _, class = UnitClass("player")
-    LH_StatsMoneyDB[key] = { name = name, realm = realm, class = class, money = GetMoney() or 0 }
+    LH_StatsMoneyDB.characters[key] = { name = name, realm = realm, class = class, money = money }
+    lastMoney = money
 end
 
 local function CoinText(amount, width, color, suffix)
@@ -169,14 +177,14 @@ end
 local function ShowTooltip(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
     if self.index == 1 then
+        SaveMoney()
         GameTooltip:AddLine("Money", 1, 0.82, 0)
         local name, realm, currentKey = CurrentCharacter()
         local characters = {}
-        for key, entry in pairs(LH_StatsMoneyDB) do
+        for key, entry in pairs(LH_StatsMoneyDB.characters) do
             if type(entry) == "table" and type(entry.name) == "string"
                 and type(entry.realm) == "string" and type(entry.money) == "number" and entry.money >= 0 then
-                local sameCharacter = key == currentKey or (name and entry.name:lower() == name:lower()
-                    and (not realm or realm == "" or entry.realm:lower() == realm:lower()))
+                local sameCharacter = key == currentKey
                 if not sameCharacter then characters[#characters + 1] = entry end
             end
         end
@@ -218,7 +226,11 @@ local function CreateBar()
     local _, class = UnitClass("player")
     showAmmo = hasAmmoSlot and (class == "HUNTER" or class == "ROGUE" or class == "WARRIOR")
     LH_StatsDB = type(LH_StatsDB) == "table" and LH_StatsDB or {}
-    LH_StatsMoneyDB = type(LH_StatsMoneyDB) == "table" and LH_StatsMoneyDB or {}
+    -- Older money records cannot be trusted; discard them once on upgrade.
+    if type(LH_StatsMoneyDB) ~= "table" or LH_StatsMoneyDB.version ~= MONEY_DB_VERSION
+        or type(LH_StatsMoneyDB.characters) ~= "table" then
+        LH_StatsMoneyDB = { version = MONEY_DB_VERSION, characters = {} }
+    end
     if LH_StatsDB.locked == nil then LH_StatsDB.locked = true end
     for _, key in ipairs({"widthFactor", "heightFactor"}) do
         local value = LH_StatsDB[key]
@@ -309,7 +321,7 @@ local function CreateBar()
     UpdateStats()
 end
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "BAG_UPDATE", "PLAYER_EQUIPMENT_CHANGED", "UNIT_INVENTORY_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+for _, event in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_MONEY", "BAG_UPDATE", "PLAYER_EQUIPMENT_CHANGED", "UNIT_INVENTORY_CHANGED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
     events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function(_, event, name)
@@ -318,6 +330,10 @@ events:SetScript("OnEvent", function(_, event, name)
         return
     end
     if not initialized then return end
+    if event == "PLAYER_LOGOUT" then
+        SaveMoney(true)
+        return
+    end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_MONEY" then SaveMoney() end
     UpdateStats()
     if event == "PLAYER_MONEY" and GameTooltip:GetOwner() == cells[1] then ShowTooltip(cells[1]) end
@@ -338,7 +354,16 @@ events:SetScript("OnUpdate", function(_, elapsed)
     elapsedSinceCheck = elapsedSinceCheck + elapsed
     if elapsedSinceCheck >= 0.5 then
         elapsedSinceCheck = 0
-        if initialized then Layout() end
+        if initialized then
+            local money = GetMoney()
+            if type(money) == "number" and money ~= lastMoney then
+                SaveMoney()
+                UpdateStats()
+                if GameTooltip:GetOwner() == cells[1] then ShowTooltip(cells[1]) end
+            else
+                Layout()
+            end
+        end
     end
 end)
 SLASH_LH_STATS1 = "/lh_stats"

@@ -20,7 +20,7 @@
 
 <p>For classes without ammunition and while a throwing weapon is equipped, the ammo cell is hidden. Money sits at the left edge of the bar and free bag slots at the right edge. Retail also omits the ammo cell because it has no equipped ammo slot.</p>
 
-<p>Visit each alt once with LH Stats enabled to record its money and class. The account-wide total uses each character's last recorded balance, including characters on other realms. The current character is marked with an arrow. Characters recorded before class colors were added need another visit for their class color to appear.</p>
+<p>Visit each alt once with LH Stats enabled to record its money and class. The current character's balance updates live; other characters show their last recorded balance, including their final balance at logout. The total includes characters on other realms. The current character is marked with an arrow.</p>
 
 <h2 style="color: #c78be6;">Settings profiles</h2>
 
@@ -54,6 +54,20 @@
 <p><strong>LH Tweaks is required</strong> and must be installed alongside LH Stats. LH ExpBar is optional. I built this for my own UI, but I'm happy if it saves you a few clicks too. Please leave feedback and suggestions in the CurseForge comments.</p>
 
 <h2 style="color: #73c9c4;">Changelog</h2>
+
+<p><strong>1.2.6 - Forever and Retail</strong></p>
+
+<ul>
+  <li>Clear the previously stored balances once more, then preserve the last observed balance at logout so a temporary zero from the client cannot overwrite it.</li>
+  <li>Record the current balance whenever the money tooltip is opened.</li>
+</ul>
+
+<p><strong>1.2.5 - Forever and Retail</strong></p>
+
+<ul>
+  <li>Reset all previously recorded money amounts once because old records may be incorrect. Visit each character again to rebuild the list.</li>
+  <li>Save each character's money at login, on changes and at logout. Keep the active character's tooltip value live.</li>
+</ul>
 
 <p><strong>1.2.4 - Forever and Retail</strong></p>
 
